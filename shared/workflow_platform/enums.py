@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+from enum import Enum
+
+
+class JobStatus(str, Enum):
+    PENDING = "PENDING"
+    QUEUED = "QUEUED"
+    DISPATCHED = "DISPATCHED"
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    RETRYING = "RETRYING"
+    TIMED_OUT = "TIMED_OUT"
+    CANCELLED = "CANCELLED"
+
+
+class WorkerStatus(str, Enum):
+    IDLE = "IDLE"
+    BUSY = "BUSY"
+    UNHEALTHY = "UNHEALTHY"
+    OFFLINE = "OFFLINE"
+
+
+class FailureCode(str, Enum):
+    NONE = "NONE"
+    TRANSIENT_EXECUTION_ERROR = "TRANSIENT_EXECUTION_ERROR"
+    TERMINAL_EXECUTION_ERROR = "TERMINAL_EXECUTION_ERROR"
+    TIMEOUT = "TIMEOUT"
+    CANCELLED = "CANCELLED"
+    NO_MATCHING_WORKER = "NO_MATCHING_WORKER"
+    STALE_WORKER = "STALE_WORKER"

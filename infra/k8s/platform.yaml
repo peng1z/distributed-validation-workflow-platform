@@ -1,0 +1,266 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: workflow-platform
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workflow-platform-config
+  namespace: workflow-platform
+data:
+  REDIS_URL: redis://redis:6379/0
+  LOG_LEVEL: INFO
+  SCHEDULER_INTERVAL_SEC: "2"
+  HEARTBEAT_INTERVAL_SEC: "5"
+  STALE_WORKER_AFTER_SEC: "20"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: workflow-platform-secrets
+  namespace: workflow-platform
+type: Opaque
+stringData:
+  DATABASE_URL: postgresql+asyncpg://workflow:replace-before-deploy@postgres:5432/workflow
+  POSTGRES_PASSWORD: replace-before-deploy
+  ADMIN_API_KEY: replace-before-deploy
+  OPERATOR_API_KEYS: '{"operator-demo":"replace-before-deploy"}'
+  WORKER_API_KEYS: '{"workflow-worker-general":"replace-before-deploy","workflow-worker-gpu":"replace-before-deploy"}'
+  REGISTERED_WORKERS: '{"workflow-worker-general":{"hostname":"workflow-worker-general","capabilities":{"os":"linux","runtime":"python3.11","gpu":false,"queue":"general"},"concurrency_limit":2},"workflow-worker-gpu":{"hostname":"workflow-worker-gpu","capabilities":{"os":"linux","runtime":"python3.11","gpu":true,"queue":"gpu"},"concurrency_limit":1}}'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: workflow-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          env:
+            - name: POSTGRES_DB
+              value: workflow
+            - name: POSTGRES_USER
+              value: workflow
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: workflow-platform-secrets
+                  key: POSTGRES_PASSWORD
+          ports:
+            - containerPort: 5432
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: workflow-platform
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: workflow-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7
+          ports:
+            - containerPort: 6379
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: workflow-platform
+spec:
+  selector:
+    app: redis
+  ports:
+    - port: 6379
+      targetPort: 6379
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workflow-api
+  namespace: workflow-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: workflow-api
+  template:
+    metadata:
+      labels:
+        app: workflow-api
+    spec:
+      containers:
+        - name: api
+          image: workflow-platform-api:latest
+          envFrom:
+            - configMapRef:
+                name: workflow-platform-config
+            - secretRef:
+                name: workflow-platform-secrets
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8000
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: workflow-api
+  namespace: workflow-platform
+spec:
+  selector:
+    app: workflow-api
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workflow-scheduler
+  namespace: workflow-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: workflow-scheduler
+  template:
+    metadata:
+      labels:
+        app: workflow-scheduler
+    spec:
+      containers:
+        - name: scheduler
+          image: workflow-platform-scheduler:latest
+          envFrom:
+            - configMapRef:
+                name: workflow-platform-config
+            - secretRef:
+                name: workflow-platform-secrets
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workflow-worker-general
+  namespace: workflow-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: workflow-worker-general
+  template:
+    metadata:
+      labels:
+        app: workflow-worker-general
+        capability.os: linux
+        capability.runtime: py311
+        capability.gpu: "false"
+        capability.queue: general
+    spec:
+      containers:
+        - name: worker
+          image: workflow-platform-worker:latest
+          envFrom:
+            - configMapRef:
+                name: workflow-platform-config
+            - secretRef:
+                name: workflow-platform-secrets
+          env:
+            - name: DEFAULT_WORKER_ID
+              value: workflow-worker-general
+            - name: DEFAULT_WORKER_HOSTNAME
+              value: workflow-worker-general
+            - name: DEFAULT_WORKER_CAPABILITIES
+              value: '{"os":"linux","runtime":"python3.11","gpu":false,"queue":"general"}'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workflow-worker-gpu
+  namespace: workflow-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: workflow-worker-gpu
+  template:
+    metadata:
+      labels:
+        app: workflow-worker-gpu
+        capability.os: linux
+        capability.runtime: py311
+        capability.gpu: "true"
+        capability.queue: gpu
+    spec:
+      containers:
+        - name: worker
+          image: workflow-platform-worker:latest
+          envFrom:
+            - configMapRef:
+                name: workflow-platform-config
+            - secretRef:
+                name: workflow-platform-secrets
+          env:
+            - name: DEFAULT_WORKER_ID
+              value: workflow-worker-gpu
+            - name: DEFAULT_WORKER_HOSTNAME
+              value: workflow-worker-gpu
+            - name: DEFAULT_WORKER_CAPABILITIES
+              value: '{"os":"linux","runtime":"python3.11","gpu":true,"queue":"gpu"}'
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: workflow-worker-general
+  namespace: workflow-platform
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: workflow-worker-general
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

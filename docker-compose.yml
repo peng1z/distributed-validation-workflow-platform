@@ -1,0 +1,87 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: workflow
+      POSTGRES_USER: workflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-in-local-env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.api
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      ADMIN_API_KEY: ${ADMIN_API_KEY}
+      OPERATOR_API_KEYS: ${OPERATOR_API_KEYS}
+      WORKER_API_KEYS: ${WORKER_API_KEYS}
+      REGISTERED_WORKERS: ${REGISTERED_WORKERS}
+    depends_on:
+      - postgres
+      - redis
+    ports:
+      - "8000:8000"
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.scheduler
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      WORKER_API_KEYS: ${WORKER_API_KEYS}
+      REGISTERED_WORKERS: ${REGISTERED_WORKERS}
+    depends_on:
+      - postgres
+      - redis
+
+  worker-general:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.worker
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      WORKER_API_KEYS: ${WORKER_API_KEYS}
+      REGISTERED_WORKERS: ${REGISTERED_WORKERS}
+      DEFAULT_WORKER_ID: worker-general-1
+      DEFAULT_WORKER_HOSTNAME: worker-general-1
+      DEFAULT_WORKER_CAPABILITIES: '{"os":"linux","runtime":"python3.11","gpu":false,"queue":"general"}'
+    depends_on:
+      - postgres
+      - redis
+
+  worker-gpu:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.worker
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      WORKER_API_KEYS: ${WORKER_API_KEYS}
+      REGISTERED_WORKERS: ${REGISTERED_WORKERS}
+      DEFAULT_WORKER_ID: worker-gpu-1
+      DEFAULT_WORKER_HOSTNAME: worker-gpu-1
+      DEFAULT_WORKER_CAPABILITIES: '{"os":"linux","runtime":"python3.11","gpu":true,"queue":"gpu"}'
+    depends_on:
+      - postgres
+      - redis
+
+volumes:
+  postgres-data:

@@ -1,0 +1,12 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY shared ./shared
+COPY services ./services
+COPY infra ./infra
+RUN pip install --no-cache-dir .
+
+WORKDIR /app/services/api
+CMD ["python", "main.py"]
+
